@@ -1,0 +1,200 @@
+import itertools
+import math
+import pandas as pd
+import streamlit as st
+
+st.set_page_config(page_title="Fantacalcio AI", page_icon="⚽", layout="wide")
+
+st.title("⚽ Fantacalcio AI — Serie A Classic")
+st.caption("Dashboard iniziale: inserisci manualmente la rosa e le stime per la prossima giornata.")
+
+st.info(
+    "Il modello usa probabilità e stime inserite dall'utente. Non scarica ancora automaticamente "
+    "statistiche o probabili formazioni: questa prima versione serve a costruire e testare il motore "
+    "di ottimizzazione. Le probabilità di gol/assist/malus vanno inserite come probabilità per la "
+    "partita (non per 90 minuti)."
+)
+
+POSITIONS = ["P", "D", "C", "A"]
+FORMATIONS = [(3,4,3), (3,5,2), (4,3,3), (4,4,2), (4,5,1), (5,3,2), (5,4,1)]
+
+def starter_xfp(row):
+    p_vote = max(0.0, min(1.0, float(row["Prob. voto (%)"]) / 100))
+    # Probabilità evento per la partita: bonus/malus attesi non vengono moltiplicati
+    # di nuovo per la probabilità di voto.
+    return (
+        p_vote * float(row["Voto previsto"])
+        + 3.0 * float(row["Prob. gol (%)"]) / 100
+        + 1.0 * float(row["Prob. assist (%)"]) / 100
+        - 0.5 * float(row["Prob. giallo (%)"]) / 100
+        - 1.0 * float(row["Prob. rosso (%)"]) / 100
+    )
+
+def optimize(df):
+    available = df[df["Disponibile"]].copy()
+    if available.empty:
+        return None, None, "Inserisci almeno un giocatore disponibile."
+
+    available["xFP"] = available.apply(starter_xfp, axis=1)
+    keepers = available[available["Ruolo"] == "P"]
+    if len(keepers) < 1:
+        return None, available, "Serve almeno un portiere disponibile."
+
+    best = None
+    for d, c, a in FORMATIONS:
+        pools = {
+            "P": keepers,
+            "D": available[available["Ruolo"] == "D"],
+            "C": available[available["Ruolo"] == "C"],
+            "A": available[available["Ruolo"] == "A"],
+        }
+        if len(pools["D"]) < d or len(pools["C"]) < c or len(pools["A"]) < a:
+            continue
+        # Il portiere titolare è quello con xFP più alto.
+        p_idx = pools["P"].nlargest(1, "xFP").index.tolist()
+        best_d = pools["D"].nlargest(d, "xFP").index.tolist()
+        best_c = pools["C"].nlargest(c, "xFP").index.tolist()
+        best_a = pools["A"].nlargest(a, "xFP").index.tolist()
+        chosen = p_idx + best_d + best_c + best_a
+        score = float(available.loc[chosen, "xFP"].sum())
+        if best is None or score > best["score"]:
+            best = {"formation": f"{d}-{c}-{a}", "score": score, "indices": chosen}
+    if best is None:
+        return None, available, "Rosa insufficiente per comporre uno dei moduli Classic supportati."
+    starters = available.loc[best["indices"]].copy()
+    starters["Ordine ruolo"] = starters["Ruolo"].map({"P":0, "D":1, "C":2, "A":3})
+    starters = starters.sort_values(["Ordine ruolo", "xFP"], ascending=[True, False])
+    bench = available.drop(index=best["indices"]).sort_values("xFP", ascending=False)
+    return (best, starters, bench), available, None
+
+def blank_roster():
+    return pd.DataFrame([
+        {"Giocatore":"", "Squadra":"", "Ruolo":"P", "Disponibile":True,
+         "Voto previsto":6.0, "Prob. voto (%)":90.0, "Prob. gol (%)":0.0,
+         "Prob. assist (%)":0.0, "Prob. giallo (%)":5.0, "Prob. rosso (%)":0.5},
+    ])
+
+if "roster" not in st.session_state:
+    st.session_state.roster = blank_roster()
+
+st.subheader("1. Inserimento rosa")
+st.write("Aggiungi una riga per ogni calciatore. Usa il ruolo Fantacalcio Classic: P, D, C oppure A.")
+edited = st.data_editor(
+    st.session_state.roster,
+    num_rows="dynamic",
+    use_container_width=True,
+    hide_index=True,
+    column_config={
+        "Ruolo": st.column_config.SelectboxColumn("Ruolo", options=POSITIONS, required=True),
+        "Disponibile": st.column_config.CheckboxColumn("Disponibile", default=True),
+        "Voto previsto": st.column_config.NumberColumn("Voto previsto", min_value=0.0, max_value=10.0, step=0.1, format="%.1f"),
+        "Prob. voto (%)": st.column_config.NumberColumn("Prob. voto (%)", min_value=0.0, max_value=100.0, step=1.0),
+        "Prob. gol (%)": st.column_config.NumberColumn("Prob. gol (%)", min_value=0.0, max_value=100.0, step=1.0),
+        "Prob. assist (%)": st.column_config.NumberColumn("Prob. assist (%)", min_value=0.0, max_value=100.0, step=1.0),
+        "Prob. giallo (%)": st.column_config.NumberColumn("Prob. giallo (%)", min_value=0.0, max_value=100.0, step=1.0),
+        "Prob. rosso (%)": st.column_config.NumberColumn("Prob. rosso (%)", min_value=0.0, max_value=100.0, step=0.5),
+    },
+    key="roster_editor",
+)
+st.session_state.roster = edited
+
+col1, col2 = st.columns([1, 1])
+with col1:
+    if st.button("➕ Aggiungi riga giocatore"):
+        st.session_state.roster = pd.concat([edited, blank_roster()], ignore_index=True)
+        st.rerun()
+with col2:
+    uploaded = st.file_uploader("Oppure importa la rosa da CSV", type=["csv"])
+    if uploaded is not None:
+        try:
+            st.session_state.roster = pd.read_csv(uploaded)
+            st.success("CSV caricato. Controlla che le colonne corrispondano alla tabella.")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Impossibile leggere il CSV: {exc}")
+
+st.caption(
+    "Colonne richieste: Giocatore, Squadra, Ruolo, Disponibile, Voto previsto, "
+    "Prob. voto (%), Prob. gol (%), Prob. assist (%), Prob. giallo (%), Prob. rosso (%)."
+)
+
+st.subheader("2. Calcolo formazione")
+if st.button("🎯 Calcola formazione ottimale", type="primary", use_container_width=True):
+    try:
+        required = ["Giocatore", "Squadra", "Ruolo", "Disponibile", "Voto previsto",
+                    "Prob. voto (%)", "Prob. gol (%)", "Prob. assist (%)",
+                    "Prob. giallo (%)", "Prob. rosso (%)"]
+        missing = [c for c in required if c not in edited.columns]
+        if missing:
+            st.error("Mancano queste colonne: " + ", ".join(missing))
+        elif edited.empty or (edited["Giocatore"].fillna("").astype(str).str.strip() == "").all():
+            st.warning("Inserisci almeno un giocatore.")
+        else:
+            clean = edited.copy()
+            clean = clean[clean["Giocatore"].fillna("").astype(str).str.strip() != ""]
+            for col in required[4:]:
+                clean[col] = pd.to_numeric(clean[col], errors="coerce").fillna(0)
+            clean["Ruolo"] = clean["Ruolo"].fillna("").astype(str).str.upper()
+            clean["Disponibile"] = clean["Disponibile"].fillna(False).astype(bool)
+            if not clean["Ruolo"].isin(POSITIONS).all():
+                st.error("Ruoli non validi: usa P, D, C, A.")
+            elif ((clean[["Prob. voto (%)", "Prob. gol (%)", "Prob. assist (%)",
+                          "Prob. giallo (%)", "Prob. rosso (%)"]] < 0) |
+                  (clean[["Prob. voto (%)", "Prob. gol (%)", "Prob. assist (%)",
+                          "Prob. giallo (%)", "Prob. rosso (%)"]] > 100)).any().any():
+                st.error("Le probabilità devono essere comprese tra 0 e 100.")
+            else:
+                result, pool, error = optimize(clean)
+                if error:
+                    st.error(error)
+                else:
+                    best, starters, bench = result
+                    st.success(f"Modulo consigliato: {best['formation']} — xFP titolari: {best['score']:.2f}")
+                    st.subheader("Undici consigliato")
+                    display = starters[["Ruolo", "Giocatore", "Squadra", "Voto previsto",
+                                         "Prob. voto (%)", "xFP"]].copy()
+                    display["xFP"] = display["xFP"].map(lambda x: f"{x:.2f}")
+                    st.dataframe(display, hide_index=True, use_container_width=True)
+                    st.subheader("Panchina — ordinata per xFP")
+                    if bench.empty:
+                        st.write("Nessun altro giocatore disponibile.")
+                    else:
+                        bdisplay = bench[["Ruolo", "Giocatore", "Squadra", "Prob. voto (%)", "xFP"]].copy()
+                        bdisplay["xFP"] = bdisplay["xFP"].map(lambda x: f"{x:.2f}")
+                        st.dataframe(bdisplay, hide_index=True, use_container_width=True)
+                    st.download_button(
+                        "⬇️ Scarica formazione consigliata (CSV)",
+                        starters.to_csv(index=False).encode("utf-8-sig"),
+                        file_name="formazione_consigliata.csv",
+                        mime="text/csv",
+                    )
+                    st.caption(
+                        "Nota: l'ottimizzatore massimizza gli xFP dei titolari tra i moduli supportati. "
+                        "Non applica ancora modificatore difesa, bonus portiere, imbattibilità, rigori, "
+                        "autogol, gol subiti o regole personalizzate."
+                    )
+    except Exception as exc:
+        st.exception(exc)
+
+with st.expander("Come interpretare il punteggio"):
+    st.markdown(
+        """
+        **Formula attuale (versione 0.1):**
+
+        `xFP = P(voto) × voto previsto + 3 × P(gol) + P(assist) − 0,5 × P(giallo) − P(rosso)`
+
+        Le probabilità di gol, assist e cartellini sono inserite come probabilità per l'intera partita.
+        La formula è una prima approssimazione: per una versione predittiva vera dovremo stimare
+        automaticamente queste probabilità da xG/xA, minuti attesi, titolarità, avversario e dati storici.
+        """
+    )
+
+st.subheader("3. Prossimo sviluppo")
+st.markdown(
+    """
+    - Importazione automatica di calendario, statistiche e probabili formazioni.
+    - Modello separato per portieri, difensori, centrocampisti e attaccanti.
+    - Calcolo dei bonus/malus previsti secondo il regolamento completo della lega.
+    - Backtesting sulle giornate precedenti e calibrazione delle probabilità.
+    """
+)
