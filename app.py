@@ -285,6 +285,20 @@ st.markdown(
 # Personal Fantacalcio squad builder
 st.subheader("👥 La mia rosa")
 
+POSITION_MAP = {
+    "Goalkeeper": "P",
+    "Defender": "D",
+    "Midfielder": "C",
+    "Forward": "A"
+}
+
+SQUAD_LIMITS = {
+    "P": 3,
+    "D": 8,
+    "C": 8,
+    "A": 6
+}
+
 if "seriea_players" not in st.session_state:
     st.info("Scarica prima il database giocatori Serie A.")
 
@@ -303,10 +317,18 @@ else:
     team_col = find_column(df_players, {"team", "team name"})
     position_col = find_column(df_players, {"position"})
 
-    if id_col is None or name_col is None or position_col is None:
-        st.error("Non riesco a identificare ID, nome e posizione.")
+    if not all([id_col, name_col, position_col]):
+        st.error("Colonne giocatore non riconosciute.")
     else:
         df_players[id_col] = df_players[id_col].astype(str)
+
+        df_players["Fantacalcio"] = (
+            df_players[position_col].map(POSITION_MAP)
+        )
+
+        df_players = df_players.dropna(
+            subset=["Fantacalcio"]
+        )
 
         player_labels = {}
 
@@ -314,9 +336,11 @@ else:
             player_id = str(player[id_col])
             name = str(player[name_col])
             team = str(player[team_col]) if team_col else ""
-            position = str(player[position_col])
+            role = player["Fantacalcio"]
 
-            player_labels[player_id] = f"{name} | {team} | {position}"
+            player_labels[player_id] = (
+                f"{name} | {team} | {role}"
+            )
 
         if "my_squad_ids" not in st.session_state:
             st.session_state["my_squad_ids"] = []
@@ -325,7 +349,10 @@ else:
             "Cerca e seleziona i giocatori della tua rosa",
             options=list(player_labels.keys()),
             format_func=lambda x: player_labels[x],
-            default=st.session_state["my_squad_ids"]
+            default=[
+                x for x in st.session_state["my_squad_ids"]
+                if x in player_labels
+            ]
         )
 
         st.session_state["my_squad_ids"] = selected_ids
@@ -334,19 +361,32 @@ else:
             df_players[id_col].isin(selected_ids)
         ]
 
-        st.write(f"Giocatori selezionati: {len(my_squad)}")
+        st.write(f"Giocatori selezionati: {len(my_squad)} / 25")
+
+        valid_squad = True
+
+        for role, limit in SQUAD_LIMITS.items():
+            count = int(
+                (my_squad["Fantacalcio"] == role).sum()
+            )
+
+            st.write(f"**{role}:** {count} / {limit}")
+
+            if count > limit:
+                st.warning(
+                    f"Hai superato il limite per il ruolo {role}."
+                )
+                valid_squad = False
+
+        if len(my_squad) > 25:
+            st.warning("La rosa non può superare 25 giocatori.")
+            valid_squad = False
+
+        if valid_squad:
+            st.success("Composizione della rosa valida.")
 
         if not my_squad.empty:
-            st.dataframe(my_squad, use_container_width=True)
-
-        st.write("Posizioni disponibili nell'API:")
-        st.write(
-            sorted(
-                df_players[position_col]
-                .dropna()
-                .astype(str)
-                .unique()
-                .tolist()
+            st.dataframe(
+                my_squad,
+                use_container_width=True
             )
-        )
-
