@@ -334,6 +334,8 @@ if "seriea_players" in st.session_state:
 
         if not my_squad.empty:
             st.dataframe(my_squad, use_container_width=True)
+            st.write("Posizioni disponibili nell'API:")
+st.write(sorted(df_players[position_col].dropna().astype(str).unique().tolist()))
 
     else:
         st.error("Non riesco a identificare ID e nome dei giocatori.")
