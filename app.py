@@ -38,6 +38,58 @@ with st.expander("🔌 Test connessione StrikerAPI"):
             st.error("Chiave STRIKERAPI_KEY non trovata nei Secrets.")
         except Exception as e:
             st.error(f"Errore di connessione: {e}")
+# Serie A player database
+st.subheader("⚽ Database giocatori Serie A")
+
+if st.button("Scarica giocatori Serie A"):
+    try:
+        api_key = st.secrets["STRIKERAPI_KEY"]
+
+        response = requests.post(
+            "https://mcp.strikerapi.com/v1/get_squad",
+            headers={
+                "x-api-key": api_key,
+                "Content-Type": "application/json"
+            },
+            json={"league": "seriea"},
+            timeout=60
+        )
+
+        response.raise_for_status()
+        result = response.json().get("data", {})
+
+        players = []
+
+        if isinstance(result, dict):
+            if "players" in result:
+                players = result["players"]
+            else:
+                for team_data in result.values():
+                    if isinstance(team_data, dict):
+                        players.extend(team_data.get("players", []))
+                    elif isinstance(team_data, list):
+                        players.extend(team_data)
+
+        elif isinstance(result, list):
+            for team_data in result:
+                if isinstance(team_data, dict):
+                    players.extend(team_data.get("players", []))
+
+        if players:
+            df_players = pd.DataFrame(players)
+            st.session_state["seriea_players"] = df_players
+            st.success(f"Scaricati {len(df_players)} giocatori!")
+        else:
+            st.warning("Nessun giocatore trovato. Controlliamo il formato della risposta.")
+
+    except Exception as e:
+        st.error(f"Errore nel download: {e}")
+
+if "seriea_players" in st.session_state:
+    st.dataframe(
+        st.session_state["seriea_players"],
+        use_container_width=True
+    )
 
 st.info(
     "Il modello usa probabilità e stime inserite dall'utente. Non scarica ancora automaticamente "
