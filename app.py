@@ -2,11 +2,42 @@ import itertools
 import math
 import pandas as pd
 import streamlit as st
+import requests
 
 st.set_page_config(page_title="Fantacalcio AI", page_icon="⚽", layout="wide")
 
 st.title("⚽ Fantacalcio AI — Serie A Classic")
 st.caption("Dashboard iniziale: inserisci manualmente la rosa e le stime per la prossima giornata.")
+# StrikerAPI connection test
+with st.expander("🔌 Test connessione StrikerAPI"):
+    if st.button("Verifica connessione API"):
+        try:
+            api_key = st.secrets["STRIKERAPI_KEY"]
+
+            response = requests.post(
+                "https://mcp.strikerapi.com/v1/get_data_status",
+                headers={
+                    "x-api-key": api_key,
+                    "Content-Type": "application/json"
+                },
+                json={},
+                timeout=20
+            )
+
+            if response.status_code == 200:
+                st.success("Connessione StrikerAPI riuscita!")
+                st.json(response.json())
+                remaining = response.headers.get("x-credits-remaining")
+                if remaining:
+                    st.write(f"Crediti API rimanenti: {remaining}")
+            else:
+                st.error(f"API error: {response.status_code}")
+                st.write(response.text[:500])
+
+        except KeyError:
+            st.error("Chiave STRIKERAPI_KEY non trovata nei Secrets.")
+        except Exception as e:
+            st.error(f"Errore di connessione: {e}")
 
 st.info(
     "Il modello usa probabilità e stime inserite dall'utente. Non scarica ancora automaticamente "
