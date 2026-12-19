@@ -281,3 +281,61 @@ st.markdown(
     - Backtesting sulle giornate precedenti e calibrazione delle probabilità.
     """
 )
+# Personal Fantacalcio squad builder
+st.subheader("👥 La mia rosa")
+
+if "seriea_players" in st.session_state:
+    df_players = st.session_state["seriea_players"].copy()
+
+    # Identify the relevant database columns
+    def find_column(df, possible_names):
+        for col in df.columns:
+            normalized = str(col).lower().replace("_", " ").strip()
+            if normalized in possible_names:
+                return col
+        return None
+
+    id_col = find_column(df_players, {"player id", "id"})
+    name_col = find_column(df_players, {"name", "player name"})
+    team_col = find_column(df_players, {"team", "team name"})
+    position_col = find_column(df_players, {"position"})
+
+    if id_col and name_col:
+        df_players[id_col] = df_players[id_col].astype(str)
+
+        player_labels = {}
+        for _, player in df_players.iterrows():
+            player_id = str(player[id_col])
+            name = str(player[name_col])
+            team = str(player[team_col]) if team_col else ""
+            position = str(player[position_col]) if position_col else ""
+
+            player_labels[player_id] = (
+                f"{name} | {team} | {position}"
+            )
+
+        if "my_squad_ids" not in st.session_state:
+            st.session_state["my_squad_ids"] = []
+
+        selected_ids = st.multiselect(
+            "Cerca e seleziona i giocatori della tua rosa",
+            options=list(player_labels.keys()),
+            format_func=lambda x: player_labels[x],
+            default=st.session_state["my_squad_ids"]
+        )
+
+        st.session_state["my_squad_ids"] = selected_ids
+
+        my_squad = df_players[
+            df_players[id_col].isin(selected_ids)
+        ]
+
+        st.write(f"Giocatori selezionati: {len(my_squad)}")
+
+        if not my_squad.empty:
+            st.dataframe(my_squad, use_container_width=True)
+
+    else:
+        st.error("Non riesco a identificare ID e nome dei giocatori.")
+else:
+    st.info("Scarica prima il database giocatori Serie A.")
