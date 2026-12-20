@@ -392,6 +392,52 @@ else:
 
             if not my_squad.empty:
                 st.dataframe(my_squad, use_container_width=True)
+                
+            # Test automatic statistics for one selected player
+            if selected_ids:
+                test_player_id = st.selectbox(
+                    "Choose a player to test statistics",
+                    options=selected_ids,
+                    format_func=lambda x: player_labels[x]
+                )
+
+                if st.button("📊 Fetch player statistics"):
+                    try:
+                        striker_key = st.secrets["STRIKERAPI_KEY"]
+
+                        stats_response = requests.post(
+                            "https://mcp.strikerapi.com/v1/get_player",
+                            headers={
+                                "x-api-key": striker_key,
+                                "Content-Type": "application/json"
+                            },
+                            json={
+                                "player_id": str(test_player_id),
+                                "league": "seriea"
+                            },
+                            timeout=30
+                        )
+
+                        stats_response.raise_for_status()
+                        stats_result = stats_response.json()
+                        stats_data = stats_result.get("data", stats_result)
+
+                        st.success("Player statistics downloaded!")
+
+                        seasons = stats_data.get("seasons", [])
+
+                        if seasons:
+                            st.dataframe(
+                                pd.DataFrame(seasons),
+                                use_container_width=True
+                            )
+                        else:
+                            st.info("No season statistics were returned.")
+                            st.json(stats_data)
+
+                    except Exception as e:
+                        st.error(f"Statistics error: {e}")
+
 
             if st.button("💾 Save my squad"):
                 if not valid_squad:
