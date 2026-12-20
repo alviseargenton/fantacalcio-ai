@@ -292,12 +292,7 @@ POSITION_MAP = {
     "Forward": "A"
 }
 
-SQUAD_LIMITS = {
-    "P": 3,
-    "D": 8,
-    "C": 8,
-    "A": 6
-}
+SQUAD_LIMITS = {"P": 3, "D": 8, "C": 8, "A": 6}
 
 if "seriea_players" not in st.session_state:
     st.info("Scarica prima il database giocatori Serie A.")
@@ -319,74 +314,136 @@ else:
 
     if not all([id_col, name_col, position_col]):
         st.error("Colonne giocatore non riconosciute.")
+
     else:
         df_players[id_col] = df_players[id_col].astype(str)
-
-        df_players["Fantacalcio"] = (
-            df_players[position_col].map(POSITION_MAP)
-        )
-
-        df_players = df_players.dropna(
-            subset=["Fantacalcio"]
-        )
+        df_players["Fantacalcio"] = df_players[position_col].map(POSITION_MAP)
+        df_players = df_players.dropna(subset=["Fantacalcio"])
 
         player_labels = {}
-
         for _, player in df_players.iterrows():
-            player_id = str(player[id_col])
+            pid = str(player[id_col])
             name = str(player[name_col])
             team = str(player[team_col]) if team_col else ""
             role = player["Fantacalcio"]
+            player_labels[pid] = f"{name} | {team} | {role}"
 
-            player_labels[player_id] = (
-                f"{name} | {team} | {role}"
-            )
+        # Connect to Supabase
+        try:
+            supabase_url = st.secrets["SUPABASE_URL"].rstrip("/")
+            supabase_key = st.secrets["SUPABASE_KEY"]
 
-        if "my_squad_ids" not in st.session_state:
-            st.session_state["my_squad_ids"] = []
+            db_headers = {
+                "apikey": supabase_key,
+                "Authorization": f"Bearer {supabase_key}",
+                "Content-Type": "application/json"
+            }
 
-        selected_ids = st.multiselect(
-            "Cerca e seleziona i giocatori della tua rosa",
-            options=list(player_labels.keys()),
-            format_func=lambda x: player_labels[x],
-            default=[
-                x for x in st.session_state["my_squad_ids"]
-                if x in player_labels
-            ]
-        )
-
-        st.session_state["my_squad_ids"] = selected_ids
-
-        my_squad = df_players[
-            df_players[id_col].isin(selected_ids)
-        ]
-
-        st.write(f"Giocatori selezionati: {len(my_squad)} / 25")
-
-        valid_squad = True
-
-        for role, limit in SQUAD_LIMITS.items():
-            count = int(
-                (my_squad["Fantacalcio"] == role).sum()
-            )
-
-            st.write(f"**{role}:** {count} / {limit}")
-
-            if count > limit:
-                st.warning(
-                    f"Hai superato il limite per il ruolo {role}."
+            # Load saved squad once per session
+            if "squad_loaded" not in st.session_state:
+                saved_response = requests.get(
+                    f"{supabase_url}/rest/v1/my_squad",
+                    headers=db_headers,
+                    params={"select": "player_id"},
+                    timeout=20
                 )
-                valid_squad = False
+                saved_response.raise_for_status()
 
-        if len(my_squad) > 25:
-            st.warning("La rosa non può superare 25 giocatori.")
-            valid_squad = False
+                saved_ids = [
+                    str(row["player_id"])
+                    for row in saved_response.json()
+                ]
 
-        if valid_squad:
-            st.success("Composizione della rosa valida.")
+                st.session_state["my_squad_ids"] = [
+                    pid for pid in saved_ids if pid in player_labels
+                ]
+                st.session_state["squad_loaded"] = True
 
-        if not my_squad.empty:
-            st.dataframe(
-                my_squad,
-                use_container_width=True
+            if "my_squad_ids" not in st.session_state:
+                st.session_state["my_squad_ids"] = []
+
+            selected_ids = st.multiselect(
+                "Cerca e seleziona i giocatori della tua rosa",
+                options=list(player_labels.keys()),
+                format_func=lambda x: player_labels[x],
+                default=[
+                    x for x in st.session_state["my_squad_ids"]
+                    if x in player_labels
+                ]
             )
+
+            st.session_state["my_squad_ids"] = selected_ids
+
+            my_squad = df_players[
+                df_players[id_col].isin(selected_ids)
+            ].copy()
+
+            st.write(f"Giocatori selezionati: {len(my_squad)} / 25")
+
+            valid_squad = len(my_squad) <= 25
+
+            for role, limit in SQUAD_LIMITS.items():
+                count = int((my_squad["Fantacalcio"] == role).sum())
+                st.write(f"**{role}:** {count} / {limit}")
+
+                if count > limit:
+                    valid_squad = False
+                    st.warning(f"Limite superato per il ruolo {role}.")
+
+            if not my_squad.empty:
+                st.dataframe(my_squad, use_container_width=True)
+
+            if st.button("💾 Save my squad"):
+                if not valid_squad:
+                    st.error("Correggi i limiti della rosa prima di salvare.")
+
+                else:
+                    records = []
+
+                    for _, player in my_squad.iterrows():
+                        records.append({
+                            "player_id": str(player[id_col]),
+                            "player_name": str(player[name_col]),
+                            "team": str(player[team_col]) if team_col else "",
+                            "position": str(player["Fantacalcio"])
+                        })
+
+                    try:
+                        # Add or update selected players
+                        if records:
+                            save_response = requests.post(
+                                f"{supabase_url}/rest/v1/my_squad",
+                                headers={
+                                    **db_headers,
+                                    "Prefer": "resolution=merge-duplicates,return=minimal"
+                                },
+                                json=records,
+                                timeout=20
+                            )
+                            save_response.raise_for_status()
+
+                        # Remove players no longer selected
+                        if selected_ids:
+                            quoted_ids = ",".join(
+                                '"' + pid.replace('"', '\\"') + '"'
+                                for pid in selected_ids
+                            )
+                            delete_filter = f"not.in.({quoted_ids})"
+                        else:
+                            delete_filter = "not.is.null"
+
+                        delete_response = requests.delete(
+                            f"{supabase_url}/rest/v1/my_squad",
+                            headers=db_headers,
+                            params={"player_id": delete_filter},
+                            timeout=20
+                        )
+                        delete_response.raise_for_status()
+
+                        st.success("Rosa salvata correttamente su Supabase!")
+
+                    except Exception as e:
+                        st.error(f"Errore durante il salvataggio: {e}")
+
+        except Exception as e:
+            st.error(f"Errore di connessione a Supabase: {e}")
