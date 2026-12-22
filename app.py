@@ -419,21 +419,113 @@ else:
                         )
 
                         stats_response.raise_for_status()
+                        
                         stats_result = stats_response.json()
                         stats_data = stats_result.get("data", stats_result)
-
-                        st.success("Player statistics downloaded!")
-
                         seasons = stats_data.get("seasons", [])
 
                         if seasons:
+                            stats_df = pd.DataFrame(seasons)
+
+                            def get_stat(row, possible_names):
+                                for col in stats_df.columns:
+                                    normalized = (
+                                        str(col).lower()
+                                        .replace("_", "")
+                                        .replace(" ", "")
+                                        .replace("-", "")
+                                    )
+                                    if normalized in possible_names:
+                                        try:
+                                            return float(
+                                                str(row[col]).replace(",", ".")
+                                            )
+                                        except (ValueError, TypeError):
+                                            return 0.0
+                                return 0.0
+
+                            player_role = df_players.loc[
+                                df_players[id_col] == str(test_player_id),
+                                "Fantacalcio"
+                            ].iloc[0]
+
+                            actual_points = []
+                            expected_points = []
+                            points_per_appearance = []
+                            expected_per_appearance = []
+
+                            for _, row in stats_df.iterrows():
+                                goals = get_stat(row, {"goals", "goal"})
+                                assists = get_stat(row, {"assists", "assist"})
+                                xg = get_stat(row, {"xg"})
+                                xa = get_stat(row, {"xa"})
+                                yellow = get_stat(
+                                    row, {"yellowcard", "yellowcards"}
+                                )
+                                red = get_stat(
+                                    row, {"redcard", "redcards"}
+                                )
+                                clean_sheets = get_stat(
+                                    row, {"cleansheet", "cleansheets"}
+                                )
+                                appearances = get_stat(
+                                    row, {"appearances", "apps"}
+                                )
+
+                                goalkeeper_bonus = (
+                                    clean_sheets if player_role == "P" else 0
+                                )
+
+                                actual = (
+                                    goals * 3
+                                    + assists
+                                    - yellow * 0.5
+                                    - red
+                                    + goalkeeper_bonus
+                                )
+
+                                expected = (
+                                    xg * 3
+                                    + xa
+                                    - yellow * 0.5
+                                    - red
+                                    + goalkeeper_bonus
+                                )
+
+                                actual_points.append(round(actual, 2))
+                                expected_points.append(round(expected, 2))
+
+                                points_per_appearance.append(
+                                    round(actual / appearances, 2)
+                                    if appearances else 0
+                                )
+
+                                expected_per_appearance.append(
+                                    round(expected / appearances, 2)
+                                    if appearances else 0
+                                )
+
+                            stats_df["Actual fantasy points"] = actual_points
+                            stats_df["Expected fantasy points"] = expected_points
+                            stats_df["Actual points / appearance"] = (
+                                points_per_appearance
+                            )
+                            stats_df["Expected points / appearance"] = (
+                                expected_per_appearance
+                            )
+
+                            st.success("Statistics and fantasy points calculated!")
+
                             st.dataframe(
-                                pd.DataFrame(seasons),
+                                stats_df,
                                 use_container_width=True
                             )
+
                         else:
                             st.info("No season statistics were returned.")
                             st.json(stats_data)
+
+
 
                     except Exception as e:
                         st.error(f"Statistics error: {e}")
