@@ -531,6 +531,43 @@ else:
                         st.error(f"Statistics error: {e}")
 
 
+            
+            if st.button("🧤 Test goalkeeper match log"):
+                try:
+                    striker_key = st.secrets["STRIKERAPI_KEY"]
+
+                    games_response = requests.post(
+                        "https://mcp.strikerapi.com/v1/get_player_games",
+                        headers={
+                            "x-api-key": striker_key,
+                            "Content-Type": "application/json"
+                        },
+                        json={
+                            "player_id": str(test_player_id),
+                            "league": "seriea",
+                            "limit": 20
+                        },
+                        timeout=30
+                    )
+
+                    games_response.raise_for_status()
+                    games_result = games_response.json()
+                    games_data = games_result.get("data", games_result)
+                    games = games_data.get("games", [])
+
+                    if games:
+                        games_df = pd.DataFrame(games)
+                        st.success("Match log retrieved!")
+                        st.write("Available statistics:")
+                        st.write(list(games_df.columns))
+                        st.dataframe(games_df, use_container_width=True)
+                    else:
+                        st.info("No match data returned.")
+                        st.json(games_data)
+
+                except Exception as e:
+                    st.error(f"Match log error: {e}")
+
             if st.button("💾 Save my squad"):
                 if not valid_squad:
                     st.error("Correggi i limiti della rosa prima di salvare.")
