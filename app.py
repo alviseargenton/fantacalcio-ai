@@ -457,6 +457,7 @@ else:
                             for _, row in stats_df.iterrows():
                                 goals = get_stat(row, {"goals", "goal"})
                                 assists = get_stat(row, {"assists", "assist"})
+                                own_goals = get_stat(row, {"owngoals", "owngoal"})
                                 xg = get_stat(row, {"xg"})
                                 xa = get_stat(row, {"xa"})
                                 yellow = get_stat(
