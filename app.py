@@ -483,6 +483,7 @@ else:
                                     - yellow * 0.5
                                     - red
                                     + goalkeeper_bonus
+                                    - own_goals * 2
                                 )
 
                                 expected = (
